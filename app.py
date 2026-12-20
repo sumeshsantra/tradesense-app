@@ -1,6 +1,7 @@
 """AI Stock Predictor & Professional Trading Analytics Platform."""
 from __future__ import annotations
 
+import math
 import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
@@ -18,7 +19,7 @@ from market_data import (
     load_company_profile,
     search_assets,
 )
-from paper_trading import execute_trade, get_account, get_holdings, get_trades, reset_account
+from paper_trading import execute_trade, get_account, get_holdings, get_position, get_trades, reset_account
 from smc_analysis import run_smc_analysis
 
 st.set_page_config(
@@ -36,8 +37,8 @@ st.markdown("""
         background: #111827; border: 1px solid #1f2937; border-radius: 10px;
         padding: 14px 18px; margin-bottom: 10px;
     }
-    .bull { color: #00e676; font-weight: 700; }
-    .bear { color: #ff1744; font-weight: 700; }
+    .bull { color: #3dff9a; font-weight: 700; }
+    .bear { color: #ff5c7a; font-weight: 700; }
     .muted { color: #94a3b8; font-size: 0.85rem; }
 </style>
 """, unsafe_allow_html=True)
@@ -81,7 +82,7 @@ with st.sidebar:
         if st.button("Load Asset", use_container_width=True, type="primary"):
             st.session_state["selected_symbol"] = chosen_sym
     st.session_state["timeframe"] = st.selectbox(
-        "Timeframe",
+        "Timeframe,
         list(TIMEFRAME_CONFIG.keys()),
         index=list(TIMEFRAME_CONFIG.keys()).index(st.session_state["timeframe"]),
         format_func=lambda k: TIMEFRAME_CONFIG[k]["label"],
@@ -120,6 +121,95 @@ def _price_usd(quote: dict) -> float:
     return float(quote.get("price", float("nan"))) * _usd_rate(quote.get("currency", "USD"))
 
 
+def _render_order_ticket(sym: str, quote: dict, key_prefix: str, compact: bool = False) -> None:
+    """Render a reactive paper-trading order ticket with live totals and instant refresh."""
+    flash = st.session_state.pop(f"_trade_flash_{key_prefix}", None)
+    if flash is not None:
+        ok_flash, msg_flash = flash
+        if ok_flash:
+            st.success(msg_flash)
+        else:
+            st.error(msg_flash)
+
+    acc = get_account()
+    pos = get_position(sym)
+    held_qty = pos["qty"] if pos else 0.0
+    avg_price = pos["avg_price"] if pos else 0.0
+
+    curr_price = _price_usd(quote)
+    price_valid = pd.notna(curr_price) and curr_price > 0
+    native_curr = str(quote.get("currency", "USD")) if quote else "USD"
+    native_price = quote.get("price") if quote else None
+
+    if not compact:
+        if price_valid:
+            if native_curr != "USD" and native_price is not None:
+                st.caption(f"Execution Price: **${curr_price:,.2f} USD** (converted from {native_curr} {native_price:,.2f})")
+            else:
+                st.caption(f"Execution Price: **${curr_price:,.2f} USD**")
+        else:
+            st.error(f"Unable to fetch a valid USD price for {sym}. Check market data or FX rate.")
+
+    if pos:
+        st.caption(f"Position: **{held_qty:.4f} {sym}** @ **${avg_price:,.2f}** avg")
+    else:
+        st.caption(f"Position: **0 {sym}**")
+
+    side = st.radio("Order Side", ["BUY", "SELL"], horizontal=True, key=f"{key_prefix}_side")
+    qty_key = f"{key_prefix}_qty_{sym}"
+    if qty_key not in st.session_state:
+        st.session_state[qty_key] = 1.0
+
+    max_buy_qty = (acc["cash"] / curr_price) if (price_valid and curr_price > 0) else 0.0
+    max_qty = max_buy_qty if side == "BUY" else held_qty
+
+    def _set_max_qty():
+        floored = math.floor(max_qty * 10000.0) / 10000.0
+        if floored >= 0.0001:
+            st.session_state[qty_key] = floored
+
+    q_col1, q_col2 = st.columns([3, 1]) if not compact else (st.container(), None)
+    qty = q_col1.number_input(
+        "Quantity",
+        min_value=0.0001,
+        step=1.0,
+        format="%.4f",
+        key=qty_key,
+    )
+    if q_col2 is not None:
+        q_col2.write("")
+        q_col2.button(
+            "Max",
+            key=f"{key_prefix}_max_btn",
+            on_click=_set_max_qty,
+            disabled=max_qty < 0.0001,
+            use_container_width=True,
+        )
+
+    est_total = (qty * curr_price) if price_valid else float("nan")
+    if price_valid:
+        st.caption(f"Est. Total: **${est_total:,.2f}** | Max {side}: **{max_qty:.4f}**")
+    else:
+        st.caption("Est. Total: **N/A**")
+
+    can_submit = price_valid and qty > 0 and (
+        (side == "BUY" and est_total <= acc["cash"] + 1e-9)
+        or (side == "SELL" and qty <= held_qty + 1e-9)
+    )
+    if price_valid and side == "BUY" and est_total > acc["cash"] + 1e-9:
+        st.warning(f"Insufficient cash (${acc['cash']:,.2f} available).")
+    elif side == "SELL" and held_qty <= 1e-9:
+        st.info(f"No {sym} holdings to sell.")
+    elif side == "SELL" and qty > held_qty + 1e-9:
+        st.warning(f"Only {held_qty:.4f} {sym} held.")
+
+    btn_label = f"Execute {side} {sym}" + (f" @ ${curr_price:,.2f}" if price_valid and not compact else "")
+    if st.button(btn_label, key=f"{key_prefix}_submit", type="primary", use_container_width=True, disabled=not can_submit):
+        ok, msg = execute_trade(sym, side, qty, curr_price)
+        st.session_state[f"_trade_flash_{key_prefix}"] = (ok, msg)
+        st.rerun()
+
+
 def _render_quote_banner(quote: dict, signals: dict, source_note: str):
     c1, c2, c3, c4, c5 = st.columns(5)
     curr = "₹" if quote.get("currency") == "INR" else "$"
@@ -147,7 +237,11 @@ if page == "Home Dashboard":
         idf, _ = fetch_history(idx_sym, "1d")
         iq = fetch_quote(idx_sym, idf)
         curr_i = "₹" if iq.get("currency") == "INR" else "$"
-        idx_cols[idx_i].metric(idx_name, f"{curr_i}{iq.get('price', 0):,.2f}", f"{iq.get('change_pct', 0):+.2f}%")
+        p_val = iq.get("price")
+        if p_val is not None and math.isfinite(float(p_val)):
+            idx_cols[idx_i].metric(idx_name, f"{curr_i}{p_val:,.2f}", f"{iq.get('change_pct', 0):+.2f}%")
+        else:
+            idx_cols[idx_i].metric(idx_name, "Offline", "Feed unavailable")
 
     # Main Search Bar on Front Page
     s_col1, s_col2 = st.columns([3, 1])
@@ -202,19 +296,8 @@ if page == "Home Dashboard":
         with order_col:
             st.markdown("### Quick Order")
             acc = get_account()
-            curr_price = _price_usd(quote)
-            curr_sym = "$"  # the paper account is kept in USD
-            st.caption(f"Available Cash: **{curr_sym}{acc['cash']:,.2f}**")
-            with st.form("home_quick_order"):
-                q_side = st.radio("Side", ["BUY", "SELL"], horizontal=True)
-                q_qty = st.number_input("Quantity", min_value=0.0001, value=1.0, step=1.0)
-                st.caption(f"Est. Total: **{curr_sym}{q_qty * curr_price:,.2f}**")
-                if st.form_submit_button(f"{q_side} {sym}", use_container_width=True, type="primary"):
-                    ok, msg = execute_trade(sym, q_side, q_qty, curr_price)
-                    if ok:
-                        st.success(msg)
-                    else:
-                        st.error(msg)
+            st.caption(f"Available Cash: **${acc['cash']:,.2f}**")
+            _render_order_ticket(sym, quote, key_prefix="home", compact=True)
 
         tab_data, tab_profile = st.tabs(["Stock Data (OHLCV & Indicators)", "Company Profile"])
         with tab_data:
@@ -485,24 +568,39 @@ elif page == "Paper Trading":
     acc = get_account()
     df, quote, _, _, _ = _load_asset_data(sym, tf)
     curr_price = _price_usd(quote)
+    pos = get_position(sym)
+    pos_qty = pos["qty"] if pos else 0.0
+    pos_upnl = ((curr_price - pos["avg_price"]) * pos_qty) if (pos and pd.notna(curr_price)) else 0.0
 
-    c1, c2 = st.columns(2)
+    c1, c2, c3, c4 = st.columns(4)
     c1.metric("Virtual Cash Available", f"${acc['cash']:,.2f}")
-    c2.metric("Realized P&L", f"${acc['realized_pnl']:,.2f}")
+    c2.metric(f"Held ({sym})", f"{pos_qty:.4f}")
+    c3.metric(f"Unrealized P&L ({sym})", f"${pos_upnl:,.2f}")
+    c4.metric("Realized P&L", f"${acc['realized_pnl']:,.2f}")
 
-    with st.form("trade_form"):
-        side = st.radio("Order Side", ["BUY", "SELL"], horizontal=True)
-        qty = st.number_input("Quantity", min_value=0.0001, value=1.0, step=1.0)
-        submitted = st.form_submit_button(f"Execute {side} {sym} @ ${curr_price:,.2f}")
-        if submitted:
-            ok, msg = execute_trade(sym, side, qty, curr_price)
-            if ok:
-                st.success(msg)
-            else:
-                st.error(msg)
+    st.subheader(f"Place Order: {sym}")
+    _render_order_ticket(sym, quote, key_prefix="pt", compact=False)
 
-    st.subheader("Recent Transactions")
-    st.dataframe(get_trades(), use_container_width=True)
+    tab_orders, tab_holdings = st.tabs(["Recent Transactions", "Open Holdings"])
+    with tab_orders:
+        trades_df = get_trades()
+        if trades_df.empty:
+            st.info("No paper trades executed yet.")
+        else:
+            st.dataframe(trades_df, use_container_width=True)
+    with tab_holdings:
+        holdings_df = get_holdings()
+        if holdings_df.empty:
+            st.info("No open holdings.")
+        else:
+            st.dataframe(holdings_df, use_container_width=True)
+
+    with st.expander("Account Reset"):
+        st.caption("Reset virtual cash to $100,000.00 and clear all holdings and trade history.")
+        if st.button("Reset Paper Trading Account ($100,000)", key="pt_reset_btn"):
+            reset_account(100_000.0)
+            st.session_state["_trade_flash_pt"] = (True, "Paper trading account reset to $100,000.00.")
+            st.rerun()
 
 elif page == "Portfolio":
     st.header("Virtual Portfolio & P&L")
@@ -512,7 +610,9 @@ elif page == "Portfolio":
     market_val_total = 0.0
     if not holdings.empty:
         prices = []
+        values = []
         pnls = []
+        ret_pcts = []
         for _, row in holdings.iterrows():
             hdf, _ = fetch_history(row["symbol"], "1d")
             hq = fetch_quote(row["symbol"], hdf)
@@ -520,20 +620,33 @@ elif page == "Portfolio":
             if not pd.notna(p):
                 st.warning(f"No price or exchange rate for {row['symbol']}; valued at cost.")
                 p = float(row["avg_price"])
-            upnl = (p - float(row["avg_price"])) * float(row["qty"])
+            qty_val = float(row["qty"])
+            avg_val = float(row["avg_price"])
+            mval = p * qty_val
+            upnl = (p - avg_val) * qty_val
+            rpct = ((p - avg_val) / avg_val * 100.0) if avg_val > 0 else 0.0
             prices.append(p)
+            values.append(mval)
             pnls.append(upnl)
+            ret_pcts.append(rpct)
             unrealized_total += upnl
-            market_val_total += p * float(row["qty"])
+            market_val_total += mval
         holdings["Current Price"] = prices
+        holdings["Market Value"] = values
         holdings["Unrealized P&L"] = pnls
+        holdings["Return %"] = ret_pcts
 
-    c1, c2, c3, c4 = st.columns(4)
-    c1.metric("Cash", f"${acc['cash']:,.2f}")
-    c2.metric("Holdings Value", f"${market_val_total:,.2f}")
-    c3.metric("Unrealized P&L", f"${unrealized_total:,.2f}")
-    c4.metric("Realized P&L", f"${acc['realized_pnl']:,.2f}")
-    st.dataframe(holdings, use_container_width=True)
+    total_equity = acc["cash"] + market_val_total
+    c1, c2, c3, c4, c5 = st.columns(5)
+    c1.metric("Total Equity", f"${total_equity:,.2f}")
+    c2.metric("Cash", f"${acc['cash']:,.2f}")
+    c3.metric("Holdings Value", f"${market_val_total:,.2f}")
+    c4.metric("Unrealized P&L", f"${unrealized_total:,.2f}")
+    c5.metric("Realized P&L", f"${acc['realized_pnl']:,.2f}")
+    if holdings.empty:
+        st.info("No open positions yet. Place a trade in Paper Trading to get started.")
+    else:
+        st.dataframe(holdings, use_container_width=True)
 
 elif page == "Backtesting":
     st.header(f"Historical Strategy Backtesting: {sym}")
@@ -559,7 +672,7 @@ elif page == "Backtesting":
             m3.metric("Max Drawdown", f"{bt['max_drawdown_pct']:.2f}%")
             m4.metric("Profit Factor", f"{bt['profit_factor']:.2f}")
 
-            eq_fig = go.Figure(go.Scatter(x=bt["equity_curve"].index, y=bt["equity_curve"].values, mode="lines", name="Equity", line=dict(color="#00e676", width=2)))
+            eq_fig = go.Figure(go.Scatter(x=bt["equity_curve"].index, y=bt["equity_curve"].values, mode="lines", name="Equity", line=dict(color="#3dff9a", width=2)))
             eq_fig.update_layout(template="plotly_dark", paper_bgcolor="#0b0f19", plot_bgcolor="#0b0f19", height=360, title="Equity Curve")
             st.plotly_chart(eq_fig, use_container_width=True)
             st.dataframe(bt["trades"], use_container_width=True)

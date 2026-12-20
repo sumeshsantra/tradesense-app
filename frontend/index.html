@@ -1,0 +1,430 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>AI Market Hub · Quantum Paper Trading Terminal</title>
+  <link href="https://fonts.googleapis.com/css2?family=Rajdhani:wght@500;600;700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <script src="https://cdn.jsdelivr.net/npm/lightweight-charts@4.2.0/dist/lightweight-charts.standalone.production.js"></script>
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+<canvas id="fx"></canvas>
+<div class="app">
+  <nav id="nav">
+    <div class="logo">AI MARKET HUB</div>
+    <div class="logo-sub">Quantum Paper Terminal</div>
+    <div id="navItems"></div>
+    <div class="nav-foot">
+      <div><span class="dot"></span><span id="navUser">Guest Mode</span></div>
+      <div style="margin-top:4px">Simulated USD Ledger · Real Feeds</div>
+    </div>
+  </nav>
+
+  <main>
+    <!-- Top Account HUD -->
+    <div class="panel hud-top">
+      <div class="hud-metrics">
+        <div class="hud-pill"><small>Total Equity</small><strong id="hudEquity">$100,000.00</strong></div>
+        <div class="hud-pill"><small>Available Cash</small><strong id="hudCash">$100,000.00</strong></div>
+        <div class="hud-pill"><small>Unrealized P&L</small><strong id="hudUpnl">$0.00</strong></div>
+        <div class="hud-pill"><small>Realized P&L</small><strong id="hudRpnl">$0.00</strong></div>
+        <div class="hud-pill"><small>Ledger Audit</small><strong id="hudAudit" class="meta">Sign in</strong></div>
+      </div>
+      <div class="hud-actions">
+        <button class="btn" id="evalBtn" title="Check open Limit, Stop-Loss & Take-Profit orders against live market prices">Check Triggers (<span id="openCount">0</span>)</button>
+        <button class="btn" id="autoEvalBtn" title="Auto-evaluate pending orders every 15 seconds">Auto-Eval: ON</button>
+        <button class="go" id="authBtn">Sign In / Demo</button>
+      </div>
+    </div>
+
+    <!-- Global Market Ticker Strip -->
+    <div class="tick" id="tick"></div>
+
+    <!-- Universal Search & Chart Controls -->
+    <div class="panel bar">
+      <div class="search-wrap">
+        <input id="sym" value="AAPL" placeholder="Search NSE, US, Crypto (e.g. RELIANCE.NS, AAPL, BTC-USD)" autocomplete="off">
+        <div class="search-dd" id="searchDd"></div>
+      </div>
+      <select id="mktFilter" aria-label="Market Filter">
+        <option value="All">All Markets</option>
+        <option value="US">US Stocks</option>
+        <option value="India">India (NSE)</option>
+        <option value="Crypto">Crypto</option>
+        <option value="Indices">Indices</option>
+      </select>
+      <div class="tf" id="tf"></div>
+      <button class="go" id="go">Load</button>
+      <button class="btn" id="watchBtn" title="Toggle Watchlist">☆ Watch</button>
+      <span class="meta"><span class="dot"></span><span id="status">Loading market telemetry...</span></span>
+    </div>
+
+    <!-- 1. COMMAND CENTER -->
+    <section class="page-sec active" id="page-command">
+      <div class="cockpit">
+        <div class="panel">
+          <div class="bar" style="justify-content:space-between;margin-bottom:10px">
+            <div>
+              <h2 id="cmdTitle" style="margin:0">AAPL</h2>
+              <div class="meta" id="cmdSub">Market Telemetry</div>
+            </div>
+            <div class="bar" id="overlayToggles">
+              <button class="btn on" data-ov="ema20">EMA 20</button>
+              <button class="btn on" data-ov="ema50">EMA 50</button>
+              <button class="btn" data-ov="bb">Bollinger</button>
+              <button class="btn" data-ov="vwap">VWAP</button>
+              <button class="btn on" data-ov="sr">S&amp;R</button>
+              <button class="btn on" data-ov="orders">Order Lines</button>
+            </div>
+          </div>
+          <div id="chart" class="chart-box"></div>
+          <div class="grid" id="cmdMetrics" style="margin-top:12px"></div>
+          <div class="meta" id="src" style="margin-top:8px"></div>
+        </div>
+
+        <div class="panel">
+          <div class="bar" style="justify-content:space-between;margin-bottom:8px">
+            <h2 style="margin:0">Paper Trade Ticket</h2>
+            <button class="btn" id="cmdAutoLevelsBtn" title="Load AI / ATR Stop-Loss & Take-Profit">⚡ AI Levels</button>
+          </div>
+          <div id="ticket-cmd"></div>
+        </div>
+      </div>
+
+      <div class="split-2">
+        <div class="panel">
+          <div class="bar" style="justify-content:space-between">
+            <h2 style="margin:0">AI Signal &amp; Consensus</h2>
+            <div class="bar">
+              <button class="btn" id="cmdApplyAiBtn" style="display:none">Apply to Ticket</button>
+              <button class="go" id="cmdPredBtn">Run AI Forecast</button>
+            </div>
+          </div>
+          <div id="cmdAiBox" class="meta" style="margin-top:10px">Click <b>Run AI Forecast</b> to train 5 chronological models + ensemble on the loaded history.</div>
+        </div>
+
+        <div class="panel">
+          <div class="bar" style="justify-content:space-between">
+            <h2 style="margin:0">Live Positions &amp; Open Triggers</h2>
+            <button class="btn" id="cmdToPaperBtn">Full Desk →</button>
+          </div>
+          <div id="cmdOrdersBox" style="margin-top:10px" class="meta">Sign in to manage positions and pending orders.</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 2. GLOBAL MARKETS -->
+    <section class="page-sec" id="page-markets">
+      <div class="panel">
+        <div class="bar" style="justify-content:space-between">
+          <div><h2>Global Markets Command</h2><div class="meta">Click any instrument to load its chart and trade ticket.</div></div>
+          <button class="go" id="refreshMarketsBtn">Refresh Benchmarks</button>
+        </div>
+        <div id="marketsGrid" class="grid" style="margin-top:12px"></div>
+      </div>
+    </section>
+
+    <!-- 3. STOCK SCANNER -->
+    <section class="page-sec" id="page-scanner">
+      <div class="panel">
+        <div class="bar" style="justify-content:space-between">
+          <div><h2>Multi-Market Technical Scanner</h2><div class="meta">Scans RSI(14), trend alignment, and support/resistance across markets.</div></div>
+          <div class="bar">
+            <select id="scanMarket">
+              <option value="US">US Equities</option>
+              <option value="India">India (NSE)</option>
+              <option value="Crypto">Crypto 24/7</option>
+              <option value="All">Global Blend</option>
+            </select>
+            <button class="go" id="runScanBtn">Run Scanner</button>
+          </div>
+        </div>
+        <div id="scanOut" class="table-wrap" style="margin-top:12px"></div>
+      </div>
+    </section>
+
+    <!-- 4. STOCK ANALYSIS -->
+    <section class="page-sec" id="page-stock">
+      <div class="panel">
+        <div class="bar" style="justify-content:space-between">
+          <h2 id="stockTitle" style="margin:0">Asset Intelligence</h2>
+          <button class="go" id="loadStockProfileBtn">Reload Profile</button>
+        </div>
+        <div id="profileBox" style="margin-top:12px" class="meta">Loading company fundamentals...</div>
+      </div>
+    </section>
+
+    <!-- 5. CRYPTO INTELLIGENCE -->
+    <section class="page-sec" id="page-crypto">
+      <div class="panel">
+        <div class="bar" style="justify-content:space-between">
+          <div><h2>24/7 Crypto Intelligence (Binance Live + Yahoo Fallback)</h2><div class="meta">Instant 24/7 live quotes for paper trading crypto pairs in USD.</div></div>
+          <div class="bar" id="cryptoQuickPills">
+            <button class="btn" data-csym="BTC-USD">BTC-USD</button>
+            <button class="btn" data-csym="ETH-USD">ETH-USD</button>
+            <button class="btn" data-csym="SOL-USD">SOL-USD</button>
+            <button class="btn" data-csym="BNB-USD">BNB-USD</button>
+            <button class="btn" data-csym="XRP-USD">XRP-USD</button>
+            <button class="btn" data-csym="DOGE-USD">DOGE-USD</button>
+          </div>
+        </div>
+        <div id="cryptoGrid" class="grid" style="margin-top:12px"></div>
+      </div>
+    </section>
+
+    <!-- 6. AI PREDICTIONS -->
+    <section class="page-sec" id="page-ai">
+      <div class="panel">
+        <div class="bar" style="justify-content:space-between">
+          <div>
+            <h2>AI Market Predictor &amp; Honest Scorecard</h2>
+            <div class="meta">Chronological split without look-ahead bias. Educational only, not financial advice.</div>
+          </div>
+          <div class="bar">
+            <label class="meta">Test Split % <input id="testPct" type="number" min="10" max="40" value="20" style="width:74px;margin-left:6px"></label>
+            <button class="go" id="pred">Train 5 Models</button>
+          </div>
+        </div>
+        <div id="predout" class="meta" style="margin-top:14px">Press <b>Train 5 Models</b> to generate forecasts and direction accuracy scores.</div>
+      </div>
+    </section>
+
+    <!-- 7. TECHNICAL ANALYSIS -->
+    <section class="page-sec" id="page-tech">
+      <div class="panel">
+        <div class="bar" style="justify-content:space-between">
+          <div><h2>Technical Indicator Engine</h2><div class="meta">EMAs, RSI(14), MACD, Bollinger Bands, ATR(14) &amp; Volatility.</div></div>
+          <button class="go" id="loadTechBtn">Analyze Indicators</button>
+        </div>
+        <div id="techMetrics" class="grid" style="margin-top:12px"></div>
+        <div id="techSignals" class="grid" style="margin-top:12px"></div>
+      </div>
+    </section>
+
+    <!-- 8. SMART MONEY ANALYSIS -->
+    <section class="page-sec" id="page-smc">
+      <div class="panel">
+        <div class="bar" style="justify-content:space-between">
+          <div><h2>Smart Money &amp; Price Action (SMC)</h2><div class="meta">Swings (HH/HL/LH/LL), BOS/CHOCH, FVGs, Order Blocks, Liquidity Sweeps &amp; Fibonacci.</div></div>
+          <button class="go" id="loadSmcBtn">Scan Market Structure</button>
+        </div>
+        <div id="smcDisclaimer" class="meta warn" style="margin-top:8px"></div>
+        <div class="split-2" style="margin-top:12px">
+          <div class="card">
+            <h4>BOS / CHOCH &amp; Liquidity Sweeps</h4>
+            <div id="smcEvents" style="margin-top:8px"></div>
+            <h4 style="margin-top:14px">Supply / Demand &amp; Order Blocks</h4>
+            <div id="smcZones" style="margin-top:8px"></div>
+            <h4 style="margin-top:14px">Fair Value Gaps &amp; Candlestick Patterns</h4>
+            <div id="smcFvg" style="margin-top:8px"></div>
+          </div>
+          <div class="card">
+            <h4>Fibonacci Levels &amp; SMC Trade Planner</h4>
+            <div id="smcFibs" class="table-wrap" style="margin-top:8px"></div>
+            <div style="margin-top:12px;border-top:1px solid var(--line);padding-top:10px">
+              <h3>Send SMC Setup to Paper Trading</h3>
+              <div class="field-row">
+                <div class="field"><label>Entry (USD)</label><input id="smcEntry" type="number" step="0.01"></div>
+                <div class="field"><label>Qty</label><input id="smcQty" type="number" step="0.0001" value="1"></div>
+              </div>
+              <div class="field-row" style="margin-top:8px">
+                <div class="field"><label>Stop Loss (USD)</label><input id="smcSl" type="number" step="0.01"></div>
+                <div class="field"><label>Take Profit (USD)</label><input id="smcTp" type="number" step="0.01"></div>
+              </div>
+              <div class="bar" style="justify-content:space-between;margin-top:10px">
+                <span class="meta">Risk:Reward <b id="smcRr" class="cyan">1 : 2.00</b></span>
+                <div class="bar">
+                  <button class="btn" id="smcPlaceLimitBtn">Queue Limit Buy</button>
+                  <button class="btn btn-buy" id="smcPlaceMarketBtn">Market Buy + SL/TP</button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 9. WATCHLISTS -->
+    <section class="page-sec" id="page-watchlist">
+      <div class="panel">
+        <div class="bar" style="justify-content:space-between">
+          <div><h2>Persistent Watchlist</h2><div class="meta">Saved per account in SQLite. Click any symbol to load or trade.</div></div>
+          <div class="bar">
+            <input id="wlAddInput" placeholder="Add symbol (e.g. NVDA, TCS.NS, SOL-USD)" style="width:240px">
+            <button class="go" id="wlAddBtn">Add Symbol</button>
+            <button class="btn" id="wlRefreshBtn">Refresh Quotes</button>
+          </div>
+        </div>
+        <div id="wlTable" class="table-wrap" style="margin-top:12px"></div>
+      </div>
+    </section>
+
+    <!-- 10. PAPER TRADING DESK -->
+    <section class="page-sec" id="page-paper">
+      <div class="cockpit">
+        <div style="display:flex;flex-direction:column;gap:14px">
+          <div class="panel">
+            <div class="bar" style="justify-content:space-between">
+              <h2 style="margin:0">Open Positions</h2>
+              <button class="btn" id="ptRefreshBtn">Refresh Desk</button>
+            </div>
+            <div id="ptPositions" class="table-wrap" style="margin-top:10px"></div>
+          </div>
+
+          <div class="panel">
+            <div class="bar" style="justify-content:space-between">
+              <div>
+                <h2 style="margin:0">Pending Trigger Orders (Limit / Stop-Loss / Take-Profit)</h2>
+                <div class="meta">Executed atomically at live USD quotes when triggered.</div>
+              </div>
+              <button class="go" id="ptEvalBtn">Evaluate Triggers Now</button>
+            </div>
+            <div id="ptPending" class="table-wrap" style="margin-top:10px"></div>
+          </div>
+
+          <div class="panel">
+            <h2 style="margin:0 0 10px">Recent Executions</h2>
+            <div id="ptTrades" class="table-wrap"></div>
+          </div>
+        </div>
+
+        <div class="panel">
+          <div class="bar" style="justify-content:space-between;margin-bottom:8px">
+            <h2 style="margin:0">Order Ticket</h2>
+            <button class="btn" id="ptAutoLevelsBtn">⚡ AI Levels</button>
+          </div>
+          <div id="ticket-paper"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 11. PORTFOLIO & ANALYTICS -->
+    <section class="page-sec" id="page-portfolio">
+      <div class="panel">
+        <div class="bar" style="justify-content:space-between">
+          <div><h2>Portfolio Performance &amp; Ledger Analytics</h2><div class="meta">Micro-dollar integer accounting with live FX conversion and full audit trail.</div></div>
+          <div class="bar">
+            <button class="btn" id="portExportBtn">Export Trades CSV</button>
+            <button class="go" id="portRefreshBtn">Refresh Analytics</button>
+          </div>
+        </div>
+        <div id="portKpis" class="grid" style="margin-top:12px"></div>
+      </div>
+
+      <div class="panel">
+        <h3>Account Equity Curve (USD)</h3>
+        <div id="eqChart" class="chart-box-sm"></div>
+      </div>
+
+      <div class="panel">
+        <h3>Holdings Breakdown</h3>
+        <div id="portHoldings" class="table-wrap"></div>
+      </div>
+
+      <div class="panel">
+        <div class="bar" style="justify-content:space-between;margin-bottom:8px">
+          <h3 style="margin:0">Full Trade Ledger</h3>
+          <button class="btn" id="portMoreTradesBtn" style="display:none">Load Older Trades</button>
+        </div>
+        <div id="portLedger" class="table-wrap"></div>
+      </div>
+    </section>
+
+    <!-- 12. BACKTESTING -->
+    <section class="page-sec" id="page-backtest">
+      <div class="panel">
+        <div class="bar" style="justify-content:space-between">
+          <div><h2>Strategy Backtest Lab</h2><div class="meta">Bar-by-bar simulation with zero look-ahead bias, realistic SL/TP and commission.</div></div>
+          <button class="btn" id="btToPaperBtn">Paper Trade This Asset →</button>
+        </div>
+        <div class="bar" style="margin-top:12px">
+          <label class="meta">Strategy
+            <select id="btStrat" style="margin-left:6px">
+              <option>EMA 9/20 Crossover</option>
+              <option>RSI Mean Reversion</option>
+              <option>MACD Momentum</option>
+              <option>Bollinger Breakout</option>
+            </select>
+          </label>
+          <label class="meta">Capital $ <input id="btCap" type="number" value="100000" min="1000" step="5000" style="width:110px;margin-left:4px"></label>
+          <label class="meta">Stop Loss % <input id="btSl" type="number" value="3.0" min="0.5" step="0.5" style="width:76px;margin-left:4px"></label>
+          <label class="meta">Take Profit % <input id="btTp" type="number" value="6.0" min="0.5" step="0.5" style="width:76px;margin-left:4px"></label>
+          <label class="meta">Comm % <input id="btComm" type="number" value="0.1" min="0" step="0.05" style="width:72px;margin-left:4px"></label>
+          <button class="go" id="btRunBtn">Run Backtest</button>
+        </div>
+        <div id="btKpis" class="grid" style="margin-top:12px"></div>
+        <div id="btChart" class="chart-box-sm" style="margin-top:12px"></div>
+        <div id="btTrades" class="table-wrap" style="margin-top:12px"></div>
+      </div>
+    </section>
+
+    <!-- 13. SETTINGS -->
+    <section class="page-sec" id="page-settings">
+      <div class="split-2">
+        <div class="panel">
+          <h2>Account &amp; Security</h2>
+          <div id="settingsAuthInfo" class="meta" style="margin-bottom:12px"></div>
+          <div class="bar">
+            <button class="go" id="settingsAuthBtn">Switch / Sign In</button>
+            <button class="btn" id="settingsReconcileBtn">Run Ledger Audit</button>
+            <button class="btn" id="settingsImportBtn">Import Legacy paper_trading.db</button>
+            <button class="btn btn-danger" id="settingsLogoutBtn">Sign Out</button>
+          </div>
+          <div id="settingsAuditOut" class="meta" style="margin-top:10px"></div>
+
+          <div style="margin-top:18px;border-top:1px solid var(--line);padding-top:14px">
+            <h3 class="down">Danger Zone: Reset Paper Account</h3>
+            <div class="meta">This wipes all holdings, open pending orders, and trade history and restores $100,000.00 virtual cash. Cannot be undone.</div>
+            <div class="bar" style="margin-top:8px">
+              <input id="resetConfirmInput" placeholder="Type RESET to confirm" style="width:190px">
+              <button class="btn btn-danger" id="resetAccountBtn">Reset Account ($100,000)</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="panel">
+          <h2>System Telemetry &amp; Data Disclosures</h2>
+          <p class="meta"><b>Stocks (NSE / BSE / US):</b> Yahoo Finance free feed; intraday candles capped (15m: 60d, 1h: 730d) and may be delayed ~15 min.</p>
+          <p class="meta"><b>Crypto:</b> Binance Public REST API (live 24/7 quotes &amp; OHLCV) with Yahoo Finance fallback.</p>
+          <p class="meta"><b>Paper Trading Ledger:</b> SQLite WAL database storing balances as integer micro-dollars (10⁻⁶ USD) with idempotent orders and full cash reconciliation.</p>
+          <p class="meta"><b>API Docs:</b> <a href="/docs" target="_blank" style="color:var(--cyan)">Open FastAPI Swagger UI (/docs)</a> · <a href="/health" target="_blank" style="color:var(--cyan)">/health</a> · <a href="/metrics" target="_blank" style="color:var(--cyan)">/metrics</a></p>
+        </div>
+      </div>
+    </section>
+  </main>
+</div>
+
+<!-- Auth Modal -->
+<div class="modal-back" id="authModal">
+  <div class="modal">
+    <div class="bar" style="justify-content:space-between;margin-bottom:10px">
+      <h2 style="margin:0">Paper Trading Access</h2>
+      <button class="btn" id="closeAuthBtn">✕</button>
+    </div>
+    <p class="meta" style="margin-top:0">Sign in or create an isolated $100,000 virtual trading account, or launch the instant demo account.</p>
+    <div class="seg" style="margin-bottom:12px">
+      <button id="tabLogin" class="on">Sign In</button>
+      <button id="tabReg">Create Account</button>
+    </div>
+    <div class="field" style="margin-bottom:10px">
+      <label>Username (3-32 letters, digits, underscore)</label>
+      <input id="authUser" placeholder="e.g. quant_trader">
+    </div>
+    <div class="field" style="margin-bottom:12px">
+      <label>Password (min 8 chars)</label>
+      <input id="authPass" type="password" placeholder="••••••••">
+    </div>
+    <div id="authErr" class="meta down" style="margin-bottom:10px"></div>
+    <div class="bar" style="justify-content:space-between">
+      <button class="btn" id="demoAuthBtn">⚡ Instant Demo Account</button>
+      <button class="go" id="authSubmitBtn">Sign In</button>
+    </div>
+  </div>
+</div>
+
+<div class="toast-box" id="toasts"></div>
+
+<script src="/app.js"></script>
+</body>
+</html>

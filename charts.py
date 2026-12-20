@@ -9,8 +9,8 @@ from plotly.subplots import make_subplots
 
 from indicators import compute_heikin_ashi
 
-BULL_COLOR = "#00e676"
-BEAR_COLOR = "#ff1744"
+BULL_COLOR = "#3dff9a"
+BEAR_COLOR = "#ff5c7a"
 BG_COLOR = "#0b0f19"
 GRID_COLOR = "rgba(255,255,255,0.06)"
 

@@ -12,6 +12,7 @@ Preserves backward-compatible public signatures:
 from __future__ import annotations
 
 import os
+import sys
 import time
 from typing import Dict, List, Optional, Tuple
 
@@ -20,10 +21,13 @@ import pandas as pd
 import requests
 import yfinance as yf
 
-try:
-    import streamlit as st
-    _HAS_ST = True
-except Exception:
+if "streamlit" in sys.modules:
+    try:
+        import streamlit as st
+        _HAS_ST = bool(hasattr(st, "runtime") and st.runtime.exists())
+    except Exception:
+        _HAS_ST = False
+else:
     _HAS_ST = False
 
 try:
